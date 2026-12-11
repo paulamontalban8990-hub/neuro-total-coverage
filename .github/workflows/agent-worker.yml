@@ -1,0 +1,91 @@
+name: agent-worker
+
+# Why this exists: the profile needs hands that are not this PC. A GitHub runner has its own
+# memory and CPU, so a scan or a syntax pass costs nothing here and cannot knock the 8 GB
+# Linux side over (2026-12-11).
+#
+# It runs ONLY when asked — no schedule, nothing wakes up on its own:
+#   gh workflow run agent-worker --repo paulamonalban8990-hub/Harness_Agents -f task=both
+# To stop it: cancel the run in the Actions tab (nothing is left running afterwards).
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "What to run"
+        type: choice
+        options: [both, check, audit]
+        default: both
+  repository_dispatch:
+    types: [agent-task]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-worker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Python syntax check
+        if: ${{ github.event.inputs.task != 'audit' }}
+        run: |
+          set -euo pipefail
+          count=$(find . -name '*.py' -not -path './.git/*' | wc -l)
+          echo "python files: $count"
+          if [ "$count" -gt 0 ]; then
+            python3 -m compileall -q . > /tmp/compile.log 2>&1 || { tail -40 /tmp/compile.log; exit 1; }
+            echo "compileall: clean"
+          else
+            echo "no python files — skipped"
+          fi
+
+      - name: Shell syntax check
+        if: ${{ github.event.inputs.task != 'audit' }}
+        run: |
+          set -euo pipefail
+          n=0
+          while IFS= read -r f; do
+            bash -n "$f" || { echo "FAIL $f"; exit 1; }
+            n=$((n+1))
+          done < <(find . -name '*.sh' -not -path './.git/*')
+          echo "shell scripts checked: $n"
+
+      - name: Repo audit
+        if: ${{ github.event.inputs.task != 'check' }}
+        run: |
+          set -euo pipefail
+          {
+            echo "# Worker report"
+            echo
+            echo "- ref: ${GITHUB_REF_NAME} @ ${GITHUB_SHA:0:7}"
+            echo "- files tracked: $(git ls-files | wc -l)"
+            echo "- python: $(git ls-files '*.py' | wc -l)  shell: $(git ls-files '*.sh' | wc -l)  markdown: $(git ls-files '*.md' | wc -l)"
+            echo
+            echo "## Largest tracked files"
+            git ls-files -z | xargs -0 -r du -b 2>/dev/null | sort -nr | awk 'NR<=10 {printf "- %.1f KB  %s\n", $1/1024, $2}'
+            echo
+            echo "## TODO / FIXME"
+            git grep -n -E 'TODO|FIXME' -- '*.py' '*.sh' '*.md' | awk 'NR<=25' || echo "- none"
+          } > WORKER-REPORT.md
+          cat WORKER-REPORT.md
+
+      - name: Write job summary
+        if: ${{ github.event.inputs.task != 'check' }}
+        run: cat WORKER-REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report
+        if: ${{ github.event.inputs.task != 'check' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-report-${{ github.run_number }}
+          path: WORKER-REPORT.md
+          retention-days: 14
