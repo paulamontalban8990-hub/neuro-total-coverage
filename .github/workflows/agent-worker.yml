@@ -14,8 +14,13 @@ on:
       task:
         description: "What to run"
         type: choice
-        options: [both, check, audit]
+        options: [both, check, audit, run]
         default: both
+      cmd:
+        description: "Shell to run when task=run (bash -lc). Empty otherwise."
+        type: string
+        required: false
+        default: 
   repository_dispatch:
     types: [agent-task]
 
@@ -36,7 +41,7 @@ jobs:
           fetch-depth: 0
 
       - name: Python syntax check
-        if: ${{ github.event.inputs.task != 'audit' }}
+        if: ${{ github.event.inputs.task != 'audit' && github.event.inputs.task != 'run' }}
         run: |
           set -euo pipefail
           count=$(find . -name '*.py' -not -path './.git/*' | wc -l)
@@ -49,7 +54,7 @@ jobs:
           fi
 
       - name: Shell syntax check
-        if: ${{ github.event.inputs.task != 'audit' }}
+        if: ${{ github.event.inputs.task != 'audit' && github.event.inputs.task != 'run' }}
         run: |
           set -euo pipefail
           n=0
@@ -60,7 +65,7 @@ jobs:
           echo "shell scripts checked: $n"
 
       - name: Repo audit
-        if: ${{ github.event.inputs.task != 'check' }}
+        if: ${{ github.event.inputs.task != 'check' && github.event.inputs.task != 'run' }}
         run: |
           set -euo pipefail
           {
@@ -79,13 +84,31 @@ jobs:
           cat WORKER-REPORT.md
 
       - name: Write job summary
-        if: ${{ github.event.inputs.task != 'check' }}
+        if: ${{ github.event.inputs.task != 'check' && github.event.inputs.task != 'run' }}
         run: cat WORKER-REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload report
-        if: ${{ github.event.inputs.task != 'check' }}
+        if: ${{ github.event.inputs.task != 'check' && github.event.inputs.task != 'run' }}
         uses: actions/upload-artifact@v4
         with:
           name: worker-report-${{ github.run_number }}
           path: WORKER-REPORT.md
           retention-days: 14
+
+      # ON-DEMAND SHELL: the agent's own free cloud runner. Nothing runs unless task=run, and only a
+      # person or agent with write access to this repo can dispatch it. Print the exit code so the
+      # caller can tell a real failure from an empty log.
+      - name: Run command
+        if: ${{ github.event.inputs.task == 'run' }}
+        shell: bash
+        env:
+          CMD: ${{ github.event.inputs.cmd }}
+        run: |
+          set -o pipefail
+          echo "=== runner: $(uname -srm) · $(nproc) cpu · $(free -m | awk '/Mem:/{print $2}') MB ==="
+          echo "=== cmd: $CMD"
+          echo "--- output ---"
+          bash -lc "$CMD"
+          rc=$?
+          echo "--- exit: $rc ---"
+          exit $rc
