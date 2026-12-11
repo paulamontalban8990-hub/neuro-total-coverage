@@ -108,6 +108,7 @@ jobs:
           echo "=== runner: $(uname -srm) · $(nproc) cpu · $(free -m | awk '/Mem:/{print $2}') MB ==="
           echo "=== cmd: $CMD"
           echo "--- output ---"
+          set +e
           bash -lc "$CMD"
           rc=$?
           echo "--- exit: $rc ---"
