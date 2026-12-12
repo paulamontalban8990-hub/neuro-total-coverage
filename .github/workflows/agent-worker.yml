@@ -35,13 +35,16 @@ jobs:
   worker:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      TASK: ${{ github.event.inputs.task || github.event.client_payload.task }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false   # task=run executes an arbitrary command; the token has no reason to sit in .git/config
 
       - name: Python syntax check
-        if: ${{ github.event.inputs.task != 'audit' && github.event.inputs.task != 'run' }}
+        if: ${{ env.TASK != 'audit' && env.TASK != 'run' }}
         run: |
           set -euo pipefail
           count=$(find . -name '*.py' -not -path './.git/*' | wc -l)
@@ -54,7 +57,7 @@ jobs:
           fi
 
       - name: Shell syntax check
-        if: ${{ github.event.inputs.task != 'audit' && github.event.inputs.task != 'run' }}
+        if: ${{ env.TASK != 'audit' && env.TASK != 'run' }}
         run: |
           set -euo pipefail
           n=0
@@ -65,7 +68,7 @@ jobs:
           echo "shell scripts checked: $n"
 
       - name: Repo audit
-        if: ${{ github.event.inputs.task != 'check' && github.event.inputs.task != 'run' }}
+        if: ${{ env.TASK != 'check' && env.TASK != 'run' }}
         run: |
           set -euo pipefail
           {
@@ -84,11 +87,11 @@ jobs:
           cat WORKER-REPORT.md
 
       - name: Write job summary
-        if: ${{ github.event.inputs.task != 'check' && github.event.inputs.task != 'run' }}
+        if: ${{ env.TASK != 'check' && env.TASK != 'run' }}
         run: cat WORKER-REPORT.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload report
-        if: ${{ github.event.inputs.task != 'check' && github.event.inputs.task != 'run' }}
+        if: ${{ env.TASK != 'check' && env.TASK != 'run' }}
         uses: actions/upload-artifact@v4
         with:
           name: worker-report-${{ github.run_number }}
@@ -99,14 +102,13 @@ jobs:
       # person or agent with write access to this repo can dispatch it. Print the exit code so the
       # caller can tell a real failure from an empty log.
       - name: Run command
-        if: ${{ github.event.inputs.task == 'run' }}
+        if: ${{ env.TASK == 'run' }}
         shell: bash
         env:
-          CMD: ${{ github.event.inputs.cmd }}
+          CMD: ${{ github.event.inputs.cmd || github.event.client_payload.cmd }}
         run: |
           set -o pipefail
           echo "=== runner: $(uname -srm) · $(nproc) cpu · $(free -m | awk '/Mem:/{print $2}') MB ==="
-          echo "=== cmd: $CMD"
           echo "--- output ---"
           set +e
           bash -lc "$CMD"
